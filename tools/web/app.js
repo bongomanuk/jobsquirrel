@@ -114,6 +114,13 @@ function bucketOf(r) {
 // md() wraps everything in <p>; the document sentences are inline spans/li, and
 // a <p> inside a <span> gets reparented by the parser, leaving the text mangled.
 const mdInline = (s) => md(s).replace(/^<p>/, '').replace(/<\/p>\s*$/, '');
+// The first http(s) URL in a piece of text, so an action that names an
+// assessment or a booking page can offer it without a second field.
+const firstUrl = (s) => (String(s || '').match(/https?:\/\/[^\s<>"')\]]+/) || [''])[0];
+const safeHref = (u) => (/^https?:\/\//i.test(String(u || '').trim()) ? String(u).trim() : '');
+const urlHost = (u) => {
+  try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; }
+};
 const T = (s) => ` title="${esc(s)}"`;
 const chip = (s) => `<span class="chip ${esc((s || '').replace(/\s+/g, '_'))}"${T(STATUS_HELP[s] || '')}>${esc(s || '')}</span>`;
 const md = (s) => {
@@ -128,7 +135,15 @@ const md = (s) => {
   t = t.replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>').replace(/__([^_]+)__/g, '<b>$1</b>');
   t = t.replace(/(^|[^*\w])\*([^*\n]+)\*/g, '$1<i>$2</i>').replace(/(^|[^_\w])_([^_\n]+)_/g, '$1<i>$2</i>');
   t = t.replace(/`([^`]+)`/g, '<code>$1</code>');
-  t = t.replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+  // Markdown links first, parked behind a token so the bare-URL pass below
+  // cannot nest an anchor inside one.
+  const links = [];
+  t = t.replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g,
+    (m, txt, u) => { links.push([txt, u]); return `\u0000L${links.length - 1}\u0000`; });
+  t = t.replace(/(^|[\s>(])(https?:\/\/[^\s<")]+)/g, (m, pre, u) =>
+    pre + `<a href="${u}" target="_blank" rel="noopener">${u.replace(/^https?:\/\//, '').slice(0, 70)}</a>`);
+  t = t.replace(/\u0000L(\d+)\u0000/g,
+    (m, i) => `<a href="${links[i][1]}" target="_blank" rel="noopener">${links[i][0]}</a>`);
   t = t.replace(/^\s*---+\s*$/gm, '<hr>');
   t = t.replace(/^(?!<h\d|<ul|<li|<\/?ul|<pre|<\/?pre|<blockquote|<hr|\s*$)(.+)$/gm, '<p>$1</p>');
   return t;
@@ -1639,12 +1654,15 @@ const App = {
     openForm({
       title: 'Follow-up for this role',
       saveLabel: 'Save',
-      body: `<label class="dlabel">What needs doing<input id="fm-action" value="${esc(r.action || '')}" placeholder="e.g. reply to the recruiter about interview times" autocomplete="off"></label>`,
+      body: `<label class="dlabel">What needs doing<input id="fm-action" value="${esc(r.action || '')}" placeholder="e.g. reply to the recruiter about interview times" autocomplete="off"></label>`
+        + `<label class="dlabel">Link to it <span class="muted mini">optional: an assessment, a booking page or a portal</span><input id="fm-action-url" value="${esc(r.action_url || '')}" placeholder="https://app.example.com/..." autocomplete="off"></label>`,
       onSave: async () => {
         const v = (($('#fm-action') || {}).value || '').trim();
-        const d = await api('/api/register/row', { company: r.company, role: r.role, action: v, key: r.key });
+        const u = (($('#fm-action-url') || {}).value || '').trim();
+        if (u && !safeHref(u)) { toast('the link must start with http:// or https://', true); return false; }
+        const d = await api('/api/register/row', { company: r.company, role: r.role, action: v, action_url: u, key: r.key });
         if (d.error) { toast(d.error, true); return false; }
-        r.action = v;
+        r.action = v; r.action_url = u;
         toast('saved', false, 1200);
         await loadGrid();
         if (DTAB === 0) dt(0);
@@ -3338,6 +3356,9 @@ function summary(r) {
   const notes = (r.notes || '').trim();
   const hist = notes ? notes.split(/\s*\|\s*/).filter(Boolean).map(x => `<li>${md(x)}</li>`).join('') : '';
   const act = (r.action || '').trim();
+  // The link the action happens on: an explicit one, or the first URL in the
+  // text. Without this the drawer only said "there is an assessment".
+  const actLink = safeHref(r.action_url) || safeHref(firstUrl(act));
   const kbGap = /no direct evidence|not evidenced|unmet/i.test(D.kb || '');
   const scam = D.scam || r.scam || null;
   const stage = (k, label) => {
@@ -3393,7 +3414,8 @@ function summary(r) {
       <div class="dsec-h"><b>Next action</b></div>
       <div class="dsec-b">
         <div class="dform-row">
-          <span class="${act ? 'daction' : 'muted mini'}" style="flex:1">${act ? esc(act) : 'None set'}</span>
+          <span class="${act ? 'daction' : 'muted mini'}" style="flex:1">${act ? mdInline(act) : 'None set'}</span>
+          ${actLink ? `<a class="mini" href="${esc(actLink)}" target="_blank" rel="noopener"${T(actLink)} onclick="event.stopPropagation()">${ic('external')} Open ${esc(urlHost(actLink))}</a>` : ''}
           <button class="small" onclick="App.editAction()">${act ? 'Edit' : 'Set'}</button>
           ${act ? '<button class="small" onclick="App.clearAction()">Clear</button>' : ''}
         </div>

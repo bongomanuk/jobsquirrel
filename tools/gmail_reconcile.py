@@ -639,6 +639,7 @@ def main():
     cache = {} if args.no_cache else load_cache()
 
     changes, unmatched, verifications, ambiguous, replies = [], [], [], [], []
+    interview_notes = []
     review = []
     scam_by_id, scam_warnings = {}, []
     triage = ET.Triage([r for r in rows
@@ -725,6 +726,13 @@ def main():
             # human: an invitation or "are you still interested?" is not a
             # status transition on a row that is already INTERVIEW.
             replies.append((date, row, sender_display(sender), subject))
+            # A scheduling or rescheduling mail for a row that is already
+            # INTERVIEW changes no status, so it used to vanish from the
+            # register entirely: the slot was only in the mailbox. Record the
+            # mail as a dated note, keyed on its message id so repeated runs
+            # inside the same window do not stack duplicates.
+            if category == "INTERVIEW" and str(m["id"]) not in row.get("notes", ""):
+                interview_notes.append((row, date, subject, str(m["id"])))
             review.append({"id": m["id"], "date": date, "category": category,
                            "company": row["company"], "role": row["role"],
                            "sender": sender_display(sender), "subject": subject,
@@ -900,6 +908,15 @@ def main():
         print(f"\napplied {len(changes)} change(s); register regenerated")
     elif changes:
         print("\n(dry run - re-run with --apply to write these)")
+
+    if args.apply and interview_notes:
+        for row, when, subject, mid in interview_notes:
+            try:
+                R.set_row(row["company"], row["role"],
+                          note=f"gmail: INTERVIEW {when} - {subject[:100]} (message id {mid})")
+            except ValueError as exc:
+                print(f"  skipped note for {row['company']}: {exc}", file=sys.stderr)
+        print(f"\nrecorded {len(interview_notes)} interview mail(s) as notes")
 
     # An action has to be provable: someone asked, recently, on a live role.
     # Anything else is a note, so the column stops filling with our own ideas

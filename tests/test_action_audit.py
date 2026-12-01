@@ -91,3 +91,19 @@ def test_query_uses_known_addresses_before_a_company_word():
     row = {"company": "ExampleCorp", "notes": "alex@example.com", "action": ""}
     q = AA.query_for(row, 180)
     assert "from:(alex@example.com)" in q and "newer_than:180d" in q
+
+
+def test_a_deliberate_chase_survives_our_own_last_word():
+    # "send the chase on Wednesday" is set precisely because we spoke last.
+    keep, why, prefix = AA.decide("INTERVIEW", "send the chase to the recruiter on Wednesday",
+                                  date(2026, 11, 30), date(2026, 11, 30), TODAY)
+    assert keep and prefix == "", why
+
+
+def test_a_chase_survives_a_quiet_thread_but_not_forever():
+    keep, _, _ = AA.decide("INTERVIEW", "follow up if nothing arrives", date(2026, 11, 1),
+                           date(2026, 11, 2), TODAY, max_age=21)
+    assert keep
+    keep, why, _ = AA.decide("INTERVIEW", "follow up if nothing arrives", date(2026, 9, 1),
+                             date(2026, 9, 2), TODAY)
+    assert not keep and "old" in why

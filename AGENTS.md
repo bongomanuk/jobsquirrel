@@ -421,7 +421,12 @@ bash tools/reconcile_loop.sh                # continuous reconcile + counts
   **note**, not an action. `python3 tools/action_audit.py` proves every flag
   against Gmail and `--apply` clears the ones that fail;
   `gmail_reconcile.py --apply` runs that pass automatically after every sync. The
-  column should only ever show people waiting for the candidate.
+  column should only ever show people waiting for the candidate. When the action
+  happens on a page (an assessment, a scheduling link, a portal), put it in
+  `action_url` so the drawer offers an **Open** button instead of only naming it;
+  a bare URL inside the action text is picked up the same way. Clearing the flag
+  clears the link with it. A deliberate nudge ("send the chase on Wednesday")
+  survives the check on purpose and expires on its own after 45 days.
 - For interviews: `tools/gmail_calendar_auth.py --check --days N` lists upcoming
   events; `tools/calendar_event.py` creates/updates them (with the interviewer as
   an attendee), imports an `.ics` from a Gmail message and suggests free slots

@@ -262,14 +262,14 @@ def provenance(company, role):
 
 
 def update_row(company, role, status, note, employment=None, action=None,
-               work_model=None, salary=None, key=""):
+               work_model=None, salary=None, key="", action_url=None):
     if not (company and role):
         return {"error": "company and role required"}
     sys.path.insert(0, os.path.join(ROOT, "tools"))
     import register as REG
     try:
         REG.set_row(company, role, status=(status or "").upper(), note=note or "",
-                    employment=employment, action=action)
+                    employment=employment, action=action, action_url=action_url)
     except ValueError as exc:
         return {"error": str(exc)}
     if work_model is not None or salary is not None:
@@ -2234,6 +2234,7 @@ def grid():
                     "spec": jd_key in specs, "jd_key": jd_key, "applied": ck in subm,
                     "match": cov, "alignment": align, "running": ck in running,
                     "notes": notes, "letter": r.get("letter", ""), "action": (r.get("action") or "").strip(),
+                    "action_url": (r.get("action_url") or "").strip(),
                     "scam": _worst_scam(scam_check.load(jd_key), scam_check.load(key),
                                         email_scams.get(ck)),
                     "url": (qrow.get(ck, {}).get("url", "")
@@ -5906,13 +5907,13 @@ class H(BaseHTTPRequestHandler):
             return self._json(secrets_encrypt())
         if p == "/api/scam/clear":
             return self._json(scam_clear(data.get("company", ""), data.get("role", ""),
-                                         data.get("key", "")))
+                                         data.get("key", ""), data.get("action_url")))
         if p == "/api/register/row":
             return self._json(update_row(data.get("company", ""), data.get("role", ""),
                                          data.get("status", ""), data.get("notes", ""),
                                          data.get("employment"), data.get("action"),
                                          data.get("work_model"), data.get("salary"),
-                                         data.get("key", "")))
+                                         data.get("key", ""), data.get("action_url")))
         if p == "/api/queue/action":
             return self._json(queue_action(data.get("action", ""), data.get("company", ""), data.get("role", "")))
         if p == "/api/delegate":

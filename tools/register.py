@@ -40,7 +40,7 @@ SUBMISSIONS_PATH = os.environ.get("SUBMISSIONS_CSV", os.path.join(ROOT, "state",
 DRAFTS_DIR = os.environ.get("DRAFTS_DIR", os.path.join(ROOT, "state", "drafts"))
 JD_DIR = os.environ.get("JOB_DESCRIPTIONS_DIR", os.path.join(ROOT, "state", "job-descriptions"))
 FIELDS = ["date", "company", "role", "ats", "status", "letter", "notes", "employment",
-          "action", "key", "apply_url", "interview_stage"]
+          "action", "key", "apply_url", "interview_stage", "action_url"]
 STATUSES = ["QUEUED", "SUBMITTED", "INTERVIEW", "OFFER", "REJECTED", "BLOCKED", "MANUAL",
             "PREPARED", "IN_PROGRESS", "CLOSED"]
 # Statuses that count as a live process - an application we have sent and are
@@ -359,10 +359,13 @@ def set_interview_stage(company, role, stage, note=""):
         return n
 
 
-def set_row(company, role, status="", note="", employment=None, action=None, repost=False):
+def set_row(company, role, status="", note="", employment=None, action=None, repost=False,
+            action_url=None):
     """Update exactly one row (company+role): status, note, type and/or follow-up flag.
 
-    `action=None` leaves the flag alone; `action=""` clears it.
+    `action=None` leaves the flag alone; `action=""` clears it. `action_url` is
+    the page the action happens on (an assessment, a scheduling link, a portal),
+    so the drawer can offer the link instead of only naming it.
     """
     _prepared_guard(company, role, status, repost)
     _submitted_guard(company, role, status, note)
@@ -381,6 +384,10 @@ def set_row(company, role, status="", note="", employment=None, action=None, rep
                     r["employment"] = employment.strip()
                 if action is not None:
                     r["action"] = action.strip()
+                    if not r["action"]:
+                        r["action_url"] = ""          # a cleared flag takes its link with it
+                if action_url is not None:
+                    r["action_url"] = action_url.strip()
                 n += 1
         if n:
             save(rows)

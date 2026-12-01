@@ -39,6 +39,11 @@ SELF_FLAG = re.compile(
     r"^\s*(?:decide whether|consider whether|check whether|review \+ send the draft"
     r"|.*\(draft ready\)\s*$)", re.I)
 STALE = re.compile(r"^\s*stale\s+\d+d:\s*", re.I)
+# A chase exists precisely because we spoke last and expect silence: "send the
+# follow-up on Wednesday if nothing arrives". The ball-ours and quiet rules must
+# not delete it, or the one reminder that matters disappears.
+CHASE = re.compile(r"\b(chase|nudge|follow[ -]?up|remind|if (?:no|nothing)|squeeze)\b", re.I)
+CHASE_MAX_AGE = 45
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")
 DEAD = {"REJECTED", "CLOSED"}
 
@@ -106,9 +111,17 @@ def decide(status, action, last_in, last_out, today, max_age=21, warn_after=7):
     if not last_in:
         return False, "no mail from them in the window", ""
     li, lo = _as_dt(last_in), _as_dt(last_out)
-    if lo and li and lo > li:
+    chase = bool(CHASE.search(act))
+    if lo and li and lo > li and not chase:
         return False, "the last message in the thread was ours", ""
     now = _as_dt(today) or datetime.combine(today, datetime.min.time())
+    if chase:
+        # A deliberate nudge is anchored to when we sent, not when they last did,
+        # and it expires on its own if it is never acted on.
+        since = (now - (lo or li)).days
+        if since > CHASE_MAX_AGE:
+            return False, f"the chase is {since} days old", ""
+        return True, "", ""
     age = (now - li).days
     if age > max_age:
         return False, f"quiet for {age} days", ""
