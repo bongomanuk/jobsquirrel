@@ -571,10 +571,18 @@
   <div id="draft-error" class="hide" style="margin:6px 0;font-size:13px;color:#e2b8b8"></div>
   <textarea id="dr-body" style="min-height:34vh;margin-top:8px" placeholder="Write the reply…"></textarea>
   <label class="row mini" style="margin-top:8px"><input type="checkbox" id="dr-clear" checked> clear the follow-up flag after sending</label>
+  <div id="dr-confirm" class="hide" style="margin-top:10px;border-top:1px solid var(--line);padding-top:10px">
+    <div class="muted" id="dr-confirm-text"></div>
+    <label class="row mini" style="margin-top:8px"><input type="checkbox" id="dr-ok"> I have read this email and I want to send it now.</label>
+    <div class="row" style="justify-content:flex-end;margin-top:8px">
+      <button class="small" onclick="App.draftCancelSend()">Back to editing</button>
+      <button id="dr-send-now" class="risky" disabled onclick="App.draftSave(true)">Send now</button>
+    </div>
+  </div>
   <div class="row" style="justify-content:flex-end;margin-top:10px">
     <button onclick="draftClose()">Cancel</button>
     <button onclick="App.draftSave(false)">Save draft</button>
-    <button id="dr-send" class="risky" onclick="App.draftSave(true)" title="Sends the email. The dashboard asks you to approve it first">Send with approval</button></div>
+    <button id="dr-send" class="risky" onclick="App.draftAskSend()" title="Review and send this email">Send…</button></div>
 </div></div>
 
 <div id="rawlog" class="modal hide"><div class="modal-box" style="width:min(1100px,96vw)">

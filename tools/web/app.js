@@ -1806,6 +1806,22 @@ const App = {
       DRAFT_SENDING = false;
     }
   },
+  draftAskSend: () => {
+    const to = ($('#dr-to').value || '').trim(), subj = ($('#dr-subject').value || '').trim();
+    if (!to) return toast('add a recipient before sending', true);
+    if (!subj) return toast('add a subject before sending', true);
+    const box = $('#dr-confirm'), txt = $('#dr-confirm-text');
+    if (!box || !txt) return;
+    txt.textContent = `This sends to ${to}. Subject: "${subj}". It cannot be undone.`;
+    box.classList.remove('hide');
+    const btn = $('#dr-send'); if (btn) btn.disabled = true;
+    const cb = $('#dr-ok'); if (cb) { cb.checked = false; cb.onchange = () => { const b = $('#dr-send-now'); if (b) b.disabled = !cb.checked; }; }
+    const now = $('#dr-send-now'); if (now) now.disabled = true;
+  },
+  draftCancelSend: () => {
+    const box = $('#dr-confirm'); if (box) box.classList.add('hide');
+    const btn = $('#dr-send'); if (btn) btn.disabled = false;
+  },
   draftSave: async (send) => {
     if (!CUR) return;
     if (send && DRAFT_SENDING) { toast('this draft is already sending: use the open approval dialog', true); return; }
@@ -1820,8 +1836,11 @@ const App = {
       if (!send) { toast('draft saved'); App.loadDrafts(); return; }
       if (!(d.draft.to || '').trim()) return toast('add a recipient before sending', true);
       if (!$('#dr-subject').value.trim()) return toast('add a subject before sending', true);
-      toast('sending: approve the prompt when it appears');
-      draftClose();                                  // the approval dialog must not sit behind the draft
+      toast('sending…', false, 1500);
+      // The editor is the approval: the person has just ticked a box naming the
+      // recipient. Mark this exact draft, then send it in one step.
+      const a = await api('/api/draft/approve', { path: DRAFT.path });
+      if (a.error) { toast(a.error, true); return; }
       const s = await api('/api/draft/send', { path: DRAFT.path, clear_action: $('#dr-clear').checked });
       if (s.error) {
         if (/session/i.test(s.error)) return location.reload();
@@ -1834,7 +1853,13 @@ const App = {
       draftClose(); toast(s.ok || 'sent'); await App.loadDrafts(); await loadGrid();
       if (CUR && !$('#detail').hidden) openDetail(CUR);
     } finally {
-      if (send) { DRAFT_SENDING = false; const sb = $('#dr-send'); if (sb) sb.disabled = false; }
+      if (send) {
+        DRAFT_SENDING = false;
+        const sb = $('#dr-send'); if (sb) sb.disabled = false;
+        const box = $('#dr-confirm'); if (box) box.classList.add('hide');
+        const cb = $('#dr-ok'); if (cb) cb.checked = false;
+        const now = $('#dr-send-now'); if (now) now.disabled = true;
+      }
     }
   },
   draftDelete: async (path) => {

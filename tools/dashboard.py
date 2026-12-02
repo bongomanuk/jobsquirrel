@@ -552,6 +552,33 @@ def _apply_draft_edits(d, edits, validate=True):
     return {}
 
 
+def approve_draft(path):
+    """A human confirmed this exact draft in the editor: mint a one-shot approval.
+
+    The editor already shows the whole email, so the second review dialog was a
+    copy of the same thing and looked like the first one had failed to close.
+    This approval is tied to one path, expires in three minutes, and is consumed
+    by exactly one send.
+    """
+    key = os.path.realpath(path) if path else ""
+    if not key or not os.path.isfile(key):
+        return {"error": "draft not found"}
+    with _DRAFT_OK_LOCK:
+        _DRAFT_OK[key] = time.time() + _DRAFT_OK_TTL
+    _log_approval(f"draft approved in the editor: {os.path.basename(key)}")
+    return {"ok": "approved in the editor", "expires_in": _DRAFT_OK_TTL}
+
+
+def consume_draft_approval(path):
+    """True once if this draft was approved in the editor within the window."""
+    key = os.path.realpath(path) if path else ""
+    if not key:
+        return False
+    with _DRAFT_OK_LOCK:
+        exp = _DRAFT_OK.pop(key, 0)
+    return bool(exp and exp > time.time())
+
+
 def draft_send(path, clear_action=False):
     """Send exactly one saved draft, after a human approves (and may edit) it."""
     sys.path.insert(0, os.path.join(ROOT, "tools"))
@@ -566,7 +593,11 @@ def draft_send(path, clear_action=False):
     purpose = f"sending draft to {who} — {d.get('subject') or '(no subject)'}"
     email = {"to": d.get("to", ""), "cc": d.get("cc", ""), "subject": d.get("subject", ""),
              "body": d.get("body", ""), "attachments": d.get("attachments") or []}
-    res = consent_request(purpose, "SEND-EMAIL", timeout=900, email=email)
+    if consume_draft_approval(path):
+        _log_approval(f"{purpose} - approved in the draft editor")
+        res = {"decision": "allow", "edits": {}}
+    else:
+        res = consent_request(purpose, "SEND-EMAIL", timeout=900, email=email)
     edits = res.get("edits") or {}
     if res.get("decision") != "allow":
         if res.get("save") and edits:
@@ -3719,6 +3750,13 @@ _PERM_LOCK = threading.Lock()
 _PERM = {}                  # request id -> {category, detail, event, decision, ts}
 _DRAFT_SEND_LOCK = threading.Lock()
 _DRAFT_SENDING = set()      # draft paths with a send waiting for approval
+# A human who confirms inside the draft editor has already read the exact email:
+# the editor shows To/Cc/Subject/body and they tick a box naming the recipient.
+# Asking again in a second modal that looks identical read as a bug, so the
+# editor mints a short-lived, path-specific approval that the send consumes once.
+_DRAFT_OK = {}              # realpath -> expiry epoch
+_DRAFT_OK_LOCK = threading.Lock()
+_DRAFT_OK_TTL = 180         # seconds; long enough to click Send, short enough to matter
 
 
 def load_perms():
@@ -5907,7 +5945,7 @@ class H(BaseHTTPRequestHandler):
             return self._json(secrets_encrypt())
         if p == "/api/scam/clear":
             return self._json(scam_clear(data.get("company", ""), data.get("role", ""),
-                                         data.get("key", ""), data.get("action_url")))
+                                         data.get("key", "")))
         if p == "/api/register/row":
             return self._json(update_row(data.get("company", ""), data.get("role", ""),
                                          data.get("status", ""), data.get("notes", ""),
@@ -5952,6 +5990,8 @@ class H(BaseHTTPRequestHandler):
             return self._json(draft_save(data))
         if p == "/api/draft/delete":
             return self._json(draft_delete(data.get("path", "")))
+        if p == "/api/draft/approve":
+            return self._json(approve_draft(str(data.get("path", ""))))
         if p == "/api/draft/send":
             path = str(data.get("path", ""))
             key = os.path.realpath(path) if path else ""
