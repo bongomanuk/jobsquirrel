@@ -106,6 +106,7 @@ function bucketOf(r) {
   if (s === 'BLOCKED') return 'needs';
   const live = ['SUBMITTED', 'IN_PROGRESS', 'INTERVIEW'].includes(s);
   if (r.action || NEEDS_STATUS.has(s) || r.substate === 'invited' || r.queue === 'human' ||
+      (r.drafts > 0 && !['CLOSED', 'REJECTED'].includes(s)) ||
       (live ? CANDIDATE_SUBSTATES.has(r.substate) : NEEDS_SUBSTATES.has(r.substate))) return 'needs';
   if (['SUBMITTED', 'IN_PROGRESS', 'INTERVIEW'].includes(s)) return 'ongoing';
   if (s === 'PREPARED') return 'prepared';
@@ -2385,7 +2386,7 @@ function renderRows() {
   const statusMatch = (r) => !st || (st === 'INTERVIEW' ? ['INTERVIEW', 'SCHEDULED', 'INVITED'].includes(disp(r)) : disp(r) === st);
   const typeMatch = (r) => !ft || (ft === '__none' ? !r.employment : (r.employment || '') === ft);
   const levelMatch = (r) => !lv || r.seniority === lv;
-  const actMatch = (r) => !fa || !!r.action;
+  const actMatch = (r) => !fa || !!r.action || r.drafts > 0;
   const payMatch = (r) => !mp || (r.salary_eur != null && r.salary_eur >= mp);
   const fitMatch = (r) => !mf || (r.match != null && r.match >= mf);
   const workMatch = (r) => !wm || (r.work_model || 'unknown') === wm;
@@ -2407,7 +2408,7 @@ function renderRows() {
   const k = SORT.k;
   const rank = () => 2;   // keep row order stable while a run updates statuses
   const needRank = (r) => r.status === 'OFFER' ? 0
-    : ((r.label || '') === 'INVITED' || ['assessment', 'assessment-overdue', 'held-followup', 'today', 'stale'].includes(r.substate) ? 1
+    : ((r.label || '') === 'INVITED' || r.drafts > 0 || ['assessment', 'assessment-overdue', 'held-followup', 'today', 'stale'].includes(r.substate) ? 1
       : (r.action || NEEDS_SUBSTATES.has(r.substate) ? 2 : 3));
   const sortRows = (arr, group) => arr.slice().sort((a, b) => {
     const pa = a.pinned ? 0 : 1, pb = b.pinned ? 0 : 1;
@@ -2456,7 +2457,7 @@ function renderRows() {
       && PANELS.detail && PANELS.detail.open) ? ' sel' : '';
     const gtags = groupTagsHTML(r);
     const html = `<td data-col="date" class="muted"${T(r.date ? 'Register row last updated ' + r.date : 'Not dated yet: queued, not applied')}>${r.date ? esc(shortDate(r.date)) : '-'}</td>` +
-      `<td data-col="company"${T(r.company + '  ·  employer / recruiter')}>${r.running ? `<a class="runlink" data-company="${esc(r.company)}" data-role="${esc(r.role)}" onclick="event.stopPropagation();App.showTaskLogFor(this.dataset.company,this.dataset.role)" title="Show the live log"><span class="spin" title="working">${ic('loader')}</span></a> ` : (PENDING.has(r.key) ? `<span class="spin" title="Queued: waiting to start">${ic('loader')}</span> ` : '')}${r.pinned ? `<span class="pinned"${T('Pinned to the top of its group')}>${ic('pin')}</span> ` : ''}${r.shelved ? `<span class="shelved"${T('Shelved: original status kept')}>${ic('archive')}</span> ` : ''}${r.scam && ['high', 'medium'].includes(r.scam.level) ? `<span class="scamflag ${esc(r.scam.level)}"${T('Scam check: ' + r.scam.level.toUpperCase() + ': open the role for the signals')}>${ic('flag')}</span> ` : ''}${r.action ? `<span class="actflag"${T(r.action)}>${ic('flag')}</span> ` : ''}${esc(r.company)}</td>` +
+      `<td data-col="company"${T(r.company + '  ·  employer / recruiter')}>${r.running ? `<a class="runlink" data-company="${esc(r.company)}" data-role="${esc(r.role)}" onclick="event.stopPropagation();App.showTaskLogFor(this.dataset.company,this.dataset.role)" title="Show the live log"><span class="spin" title="working">${ic('loader')}</span></a> ` : (PENDING.has(r.key) ? `<span class="spin" title="Queued: waiting to start">${ic('loader')}</span> ` : '')}${r.pinned ? `<span class="pinned"${T('Pinned to the top of its group')}>${ic('pin')}</span> ` : ''}${r.shelved ? `<span class="shelved"${T('Shelved: original status kept')}>${ic('archive')}</span> ` : ''}${r.scam && ['high', 'medium'].includes(r.scam.level) ? `<span class="scamflag ${esc(r.scam.level)}"${T('Scam check: ' + r.scam.level.toUpperCase() + ': open the role for the signals')}>${ic('flag')}</span> ` : ''}${r.action ? `<span class="actflag"${T(r.action)}>${ic('flag')}</span> ` : ''}${r.drafts ? `<span class="draftflag"${T(r.drafts + ' unsent draft' + (r.drafts > 1 ? 's' : '') + ': open the role to send')}>${ic('mail')}</span> ` : ''}${esc(r.company)}</td>` +
       `<td data-col="role"${T(r.role + (r.employment ? '  ·  ' + r.employment : '') + '  ·  job title')}>${esc(r.role)}${r.employment && r.employment !== 'full-time' ? ` <span class="etag">${esc(r.employment)}</span>` : ''}${r.repost ? ` <span class="etag repost"${T('Repost of ' + r.repost.role + ' (' + (r.repost.status || 'applied') + (r.repost.date ? ', ' + r.repost.date : '') + '). You can apply again; this is not a blocker.')}>repost</span>` : ''}${gtags ? `<div class="gtags">${gtags}</div>` : ''}</td>` +
       `<td data-col="level">${levelBadge(r)}</td>` +
       `<td data-col="ats" class="muted"${T(r.ats ? 'Submitted through ' + r.ats + ' (the employer’s applicant-tracking system)' : 'No ATS recorded')}>${esc(r.ats)}</td>` +

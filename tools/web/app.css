@@ -590,6 +590,7 @@ mark.kw{background:#2a3d4c;color:#c8dcea;border-radius:3px;padding:0 2px}
 
 /* follow-up / action flags */
 .actflag{color:#d3a45f;font-weight:700}
+.draftflag{color:#7ec8e3;margin-right:2px}
 .actionbox{margin:6px 0 10px;padding:8px 10px;border:1px solid rgba(245,158,11,.55);background:rgba(245,158,11,.09);border-radius:6px;font-size:13px}
 #faction-wrap{cursor:pointer;gap:5px;margin:0;white-space:nowrap}
 

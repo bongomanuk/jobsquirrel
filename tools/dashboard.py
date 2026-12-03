@@ -2148,6 +2148,26 @@ def _same_role(a, b):
     return bool(wa) and wa == wb
 
 
+def _draft_counts():
+    """(company, role) -> unsent draft count, for the grid's outstanding-work badge.
+
+    A saved reply is work in progress: the register's action flag says nothing
+    about it, so the drawer hid it and the grid gave no warning at all.
+    """
+    counts = {}
+    try:
+        import draft_email as DE
+        for d in DE.list_drafts():
+            if d.get("sent_at"):
+                continue
+            ck = ((d.get("company") or "").lower(), (d.get("role") or "").lower())
+            if ck[0] and ck[1]:
+                counts[ck] = counts.get(ck, 0) + 1
+    except Exception:
+        pass
+    return counts
+
+
 def grid():
     """One row per application: register ⋈ queue ⋈ in-flight running tasks ⋈ provenance."""
     apps = _rows(os.path.join(STATE, "applications.csv"))
@@ -2222,6 +2242,7 @@ def grid():
     for k in _live_task_keys():
         co, _, role = k.partition("|")
         running.add((co.strip().lower(), role.strip().lower()))
+    drafts = _draft_counts()
     out = []
     seen = set()
     for r in apps:
@@ -2271,6 +2292,7 @@ def grid():
                     "match": cov, "alignment": align, "running": ck in running,
                     "notes": notes, "letter": r.get("letter", ""), "action": (r.get("action") or "").strip(),
                     "action_url": (r.get("action_url") or "").strip(),
+                    "drafts": drafts.get(ck, 0),
                     "scam": _worst_scam(scam_check.load(jd_key), scam_check.load(key),
                                         email_scams.get(ck)),
                     "url": (qrow.get(ck, {}).get("url", "")
