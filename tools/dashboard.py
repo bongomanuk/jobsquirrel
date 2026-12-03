@@ -563,6 +563,11 @@ def approve_draft(path):
     key = os.path.realpath(path) if path else ""
     if not key or not os.path.isfile(key):
         return {"error": "draft not found"}
+    # Only a saved draft can be approved here: a path outside the drafts
+    # directory must never become a licence to send an arbitrary file.
+    drafts_dir = os.environ.get("DRAFTS_DIR", os.path.join(STATE, "drafts"))
+    if os.path.commonpath([drafts_dir, key]) != drafts_dir:
+        return {"error": "approval is only valid for a saved draft in the drafts directory"}
     with _DRAFT_OK_LOCK:
         _DRAFT_OK[key] = time.time() + _DRAFT_OK_TTL
     _log_approval(f"draft approved in the editor: {os.path.basename(key)}")

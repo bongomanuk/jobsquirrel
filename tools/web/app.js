@@ -116,7 +116,10 @@ function bucketOf(r) {
 const mdInline = (s) => md(s).replace(/^<p>/, '').replace(/<\/p>\s*$/, '');
 // The first http(s) URL in a piece of text, so an action that names an
 // assessment or a booking page can offer it without a second field.
-const firstUrl = (s) => (String(s || '').match(/https?:\/\/[^\s<>"')\]]+/) || [''])[0];
+const firstUrl = (s) => {
+  const m = String(s || '').match(/https?:\/\/[^\s<>"')\]]+/);
+  return m ? m[0].replace(/[.,;:!?]+$/, '') : '';
+};
 const safeHref = (u) => (/^https?:\/\//i.test(String(u || '').trim()) ? String(u).trim() : '');
 const urlHost = (u) => {
   try { return new URL(u).hostname.replace(/^www\./, ''); } catch (e) { return ''; }
@@ -3498,7 +3501,14 @@ function summary(r) {
       </div>
     </section>` : '');
 }
+function resetDraftSend() {
+  const box = $('#dr-confirm'); if (box) box.classList.add('hide');
+  const btn = $('#dr-send'); if (btn) btn.disabled = false;
+  const cb = $('#dr-ok'); if (cb) cb.checked = false;
+  const now = $('#dr-send-now'); if (now) now.disabled = true;
+}
 function openDraft(d) {
+  resetDraftSend();
   DRAFT = d && d.path ? d : null;
   $('#draftm-title').textContent = 'Draft reply' + (CUR ? `: ${CUR.company} · ${CUR.role}` : '');
   $('#dr-to').value = d.to || '';
@@ -3510,7 +3520,7 @@ function openDraft(d) {
   $('#draftm').classList.remove('hide');
   setTimeout(() => $('#dr-body').focus(), 50);
 }
-window.draftClose = () => $('#draftm').classList.add('hide');
+window.draftClose = () => { $('#draftm').classList.add('hide'); resetDraftSend(); };
 function prov(r) {
   const st = ((r && r.status) || '').toUpperCase();
   if (!Object.keys(P).length) {

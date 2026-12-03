@@ -17,7 +17,8 @@ import dashboard as D
 
 
 @pytest.fixture()
-def draft(tmp_path):
+def draft(tmp_path, monkeypatch):
+    monkeypatch.setenv("DRAFTS_DIR", str(tmp_path))
     path = tmp_path / "draft.txt"
     path.write_text("To: a@example.com\nSubject: hi\n---\nbody\n")
     D._DRAFT_OK.clear()
@@ -48,3 +49,19 @@ def test_an_expired_approval_does_not_send(draft):
 def test_a_missing_draft_is_refused(tmp_path):
     assert "error" in D.approve_draft(str(tmp_path / "nope.txt"))
     assert D.approve_draft("")["error"]
+
+
+def test_a_path_outside_the_drafts_directory_is_refused(tmp_path, monkeypatch):
+    outside = tmp_path / "outside.txt"
+    outside.write_text("To: a@example.com\nSubject: hi\n---\nbody\n")
+    monkeypatch.setenv("DRAFTS_DIR", str(tmp_path / "drafts"))
+    assert "error" in D.approve_draft(str(outside))
+
+
+def test_a_path_inside_the_drafts_directory_is_accepted(tmp_path, monkeypatch):
+    inside = tmp_path / "drafts"
+    inside.mkdir()
+    path = inside / "d.txt"
+    path.write_text("To: a@example.com\nSubject: hi\n---\nbody\n")
+    monkeypatch.setenv("DRAFTS_DIR", str(inside))
+    assert D.approve_draft(str(path))["ok"]
