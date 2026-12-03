@@ -175,16 +175,17 @@ function noteAction(label, keys) {
 }
 
 function starting(label, keys) {
+  // Hold the UI busy, but do NOT invent a run card here. A card created before
+  // the server accepted anything could never be reconciled: a refused or lost
+  // request left "starting…" spinning for ever. The card now comes from the
+  // server's own action on the next live tick.
   LIVE_RUNNING = true;
   $('#peras').classList.add('hide');      // the durable result belongs in the Agent console
   (keys || []).forEach(k => PENDING.add(k));
   const rc = $('#runctl'); if (rc) rc.classList.remove('hide');
   const l = $('#live'); if (l) l.innerHTML = NUT + esc('● ' + (label || 'working') + ': starting…');
-  ACT = { name: label || 'working', label: label || 'working', running: true, summary: {}, log: [] };
-  ACT_SIG = ''; ACT_START_AT = Date.now() / 1000;
-  ACT_AT = chatAbsLen(); ACT_SEQ = CARD_SEQ++; ACT_KEY = 'local|run';
+  ACT_START_AT = Date.now() / 1000;
   CHAT_STICK = true;
-  renderChat();
   document.querySelectorAll('#a-prepare,#a-submit,#a-reconcile,#a-prepare-shown,#a-submit-shown,#a-match,#d-body [data-act]')
     .forEach(b => { b.disabled = true; });
   renderRows();
@@ -266,7 +267,16 @@ window.perasClose = () => $('#peras').classList.add('hide');
 async function api(path, body) {
   const o = { headers: { 'X-Session': TOKEN } };
   if (body !== undefined) { o.method = 'POST'; o.headers['Content-Type'] = 'application/json'; o.body = JSON.stringify(body); }
-  try { return await (await fetch(path, o)).json(); } catch (e) { return { error: String(e) }; }
+  try {
+    const r = await fetch(path, o);
+    let d = {};
+    try { d = await r.json(); } catch (e) { d = {}; }
+    // A refused or failed request must read as an error, not as an empty
+    // success: a 401/403 with no body used to leave a spinner running forever.
+    if (!r.ok && !d.error) d.error = `HTTP ${r.status}`;
+    if (r.status === 401 || r.status === 403) d.error = d.error || 'session expired: reload the page';
+    return d;
+  } catch (e) { return { error: String(e) }; }
 }
 let _toastTimer = null;
 function toast(msg, bad, ms = 6000) {
@@ -1499,7 +1509,14 @@ const App = {
     const n = (keys || []).length;
     if (!n) { toast('no prepared rows to submit: prepare them first', true); return; }
     const where = scope ? ` from ${scope}` : '';
-    if (!await approve(`Submit ${n} prepared application(s)${where}: this SENDS them through the employer's site and is irreversible.`,
+    // Name the roles in the confirmation. "Submit 43 applications" told you
+    // nothing about which ones, and picking the wrong set was easy.
+    const named = (keys || []).map(k => {
+      const r = GRID.find(x => x.key === k);
+      return r ? `${r.company}: ${r.role}` : k;
+    });
+    const preview = named.slice(0, 6).join(' · ') + (named.length > 6 ? ` · and ${named.length - 6} more` : '');
+    if (!await approve(`Submit ${n} prepared application(s)${where}: ${preview}. This SENDS them through the employer's site and is irreversible.`,
       `POST /api/submit { "keys": [${n} role key(s)], "approval_token": "APPROVE_RUN_QUEUE" }`)) return;
     starting('submitting applications', keys);
     noteAction('Submitting prepared documents', keys);
@@ -3884,6 +3901,20 @@ async function liveTick() {
       .forEach(x => h += `<div class="mini muted">${esc(x)}</div>`);
     $('#peras-body').innerHTML = h;
   }
+  // A local "starting…" card that never became a server action is dead: the
+  // request was refused, never arrived, or the tab lost its session. Expire it
+  // instead of spinning for ever, and say what to do.
+  if (LOCAL_ACT && !LOCAL_ACT.done && !a.running && !(d.running_tasks || []).length
+      && !(d.delegated || []).length && Date.now() - LOCAL_ACT.at > 20000) {
+    LOCAL_ACT = { ...LOCAL_ACT, done: true,
+                  label: LOCAL_ACT.label + ' — did not start' };
+    LIVE_RUNNING = false;
+    if (ACT) { ACT.running = false; }
+    if (PENDING.size) { PENDING.clear(); renderRows(); }
+    document.querySelectorAll('#a-prepare,#a-submit,#a-reconcile,#a-prepare-shown,#a-submit-shown,#a-match,#d-body [data-act]')
+      .forEach(b => { b.disabled = false; });
+    renderChat();
+  }
   const sm = a.summary || {};
   // Keep the action card after it finishes: the summary is the point. The live
   // transcript is emptied by /api/live, so the card must not depend on it.
@@ -3915,6 +3946,10 @@ async function liveTick() {
     renderChat();
   }
   const busyNow = !!(a.running || (d.running_tasks || []).length || delegated.length || LIVE_RUNNING);
+  if (!busyNow) {
+    document.querySelectorAll('#a-prepare,#a-submit,#a-reconcile,#a-prepare-shown,#a-submit-shown,#a-match,#d-body [data-act]')
+      .forEach(b => { b.disabled = false; });
+  }
   const sumEl = $('#act-sum');
   if (sumEl) {
     sumEl.innerHTML = busyNow

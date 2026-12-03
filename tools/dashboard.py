@@ -45,7 +45,34 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 STATE = os.environ.get("DASHBOARD_STATE", os.path.join(ROOT, "state"))
 LOGS = os.path.join(STATE, "logs")
 WEB = os.path.join(ROOT, "tools", "web")
-SESSION_TOKEN = secrets.token_urlsafe(24)
+def _session_token():
+    """The browser session token, kept across restarts.
+
+    A fresh token on every start invalidated every open tab: the page looked
+    alive (read-only routes are lenient) while actions came back "bad session
+    token", so a Submit click died silently and left a spinner behind. The file
+    is 0600 in state/ and holds nothing but this local loopback secret.
+    """
+    path = os.path.join(STATE, "dashboard-session")
+    try:
+        with open(path, encoding="utf-8") as fh:
+            tok = fh.read().strip()
+        if len(tok) >= 20:
+            return tok
+    except OSError:
+        pass
+    tok = secrets.token_urlsafe(24)
+    try:
+        os.makedirs(STATE, exist_ok=True)
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(tok)
+    except OSError:
+        pass
+    return tok
+
+
+SESSION_TOKEN = _session_token()
 BOOT_ID = secrets.token_urlsafe(8)          # changes on every restart; lets open tabs reload
 START_TS = time.time()
 
@@ -2149,11 +2176,7 @@ def _same_role(a, b):
 
 
 def _draft_counts():
-    """(company, role) -> unsent draft count, for the grid's outstanding-work badge.
-
-    A saved reply is work in progress: the register's action flag says nothing
-    about it, so the drawer hid it and the grid gave no warning at all.
-    """
+    """(company, role) -> unsent draft count, for the grid's outstanding-work badge."""
     counts = {}
     try:
         import draft_email as DE
@@ -2242,6 +2265,13 @@ def grid():
     for k in _live_task_keys():
         co, _, role = k.partition("|")
         running.add((co.strip().lower(), role.strip().lower()))
+    # An action started from the dashboard (prepare, submit) names the roles it
+    # is working on. The queue watcher cannot see those workers, so without this
+    # the grid showed nothing while the action was plainly running.
+    if action_alive():
+        for r in (_ACT.get("roles") or []):
+            if isinstance(r, dict) and r.get("company") and r.get("role"):
+                running.add((r["company"].strip().lower(), r["role"].strip().lower()))
     drafts = _draft_counts()
     out = []
     seen = set()
@@ -4646,7 +4676,10 @@ def _resolve_roles(keys):
         km, _ = _key_maps()
         for r in _rows(os.path.join(STATE, "applications.csv")):
             co, role = r["company"], r["role"]
-            k = km.get((co.lower(), role.lower())) or _slug(f"{co}-{role}")
+            # The row's own stored key comes first: a prepared row can be keyed
+            # by a queue id while the derived slug differs (truncation, a rename),
+            # and matching only the derived key silently dropped those roles.
+            k = (r.get("key") or "").strip() or km.get((co.lower(), role.lower())) or _slug(f"{co}-{role}")
             if k in (want - found) and k not in found:
                 url, cv, ats, _ = _queue_fields(co, role)
                 # A register row can carry the apply URL even when no queue row
@@ -4682,6 +4715,7 @@ def prepare_roles(keys):
     rows = _resolve_roles(keys)
     if not rows:
         return {"error": "couldn't resolve those roles to a company/role"}
+    unresolved = [k for k in (keys or []) if k not in {r["key"] for r in rows}]
     tmp, tmp_done = _queue_only_roles(rows)
     # Document preparation is the parallel case (one agent per role). Submissions
     # stay at one worker: several browsers on one ATS account fight each other.
@@ -4735,6 +4769,8 @@ def prepare_submit_roles(keys, approval_token=""):
     rows = _resolve_roles(keys)
     if not rows:
         return {"error": "couldn't resolve those roles to a company/role"}
+    resolved = {r["key"] for r in rows}
+    unresolved = [k for k in (keys or []) if k not in resolved]
     no_url = [r for r in rows if not (r.get("url") or "").strip()]
     if no_url:
         names = ", ".join(f"{r['company']} / {r['role']}" for r in no_url[:3])
@@ -4774,11 +4810,20 @@ def submit_roles(keys, approval_token=""):
     rows = _resolve_roles(keys)
     if not rows:
         return {"error": "couldn't resolve those roles to a company/role"}
+    resolved = {r["key"] for r in rows}
+    unresolved = [k for k in (keys or []) if k not in resolved]
     no_url = [r for r in rows if not (r.get("url") or "").strip()]
+    skipped = []
     if no_url:
-        names = ", ".join(f"{r['company']} / {r['role']}" for r in no_url[:3])
-        return {"error": f"no apply URL for {names}: this is an email-only or network row. "
-                         f"Use the drafted email, not a browser submission."}
+        # One role with no apply URL used to abort the whole batch, so selecting
+        # forty roles and one bad row submitted nothing at all. Drop the bad
+        # rows, name them, and submit the rest.
+        names = ", ".join(f"{r['company']} / {r['role']}" for r in no_url[:5])
+        skipped = [f"{r['company']} / {r['role']}" for r in no_url]
+        rows = [r for r in rows if (r.get("url") or "").strip()]
+        if not rows:
+            return {"error": f"no apply URL for any of these ({names}): email-only or network rows. "
+                             f"Use the drafted email, not a browser submission."}
     if action_alive():
         return {"error": "another run is active; wait for it to finish"}
     if WQ and WQ.runner_active():
@@ -4798,7 +4843,13 @@ def submit_roles(keys, approval_token=""):
            ["bash", os.path.join(ROOT, "tools", "run_queue.sh")],
            {"PARALLEL": str(_submission_parallel(rows)), "QUEUE": tmp, "DONE": tmp_done, "PREPARED": "1"},
            roles=[{"company": r["company"], "role": r["role"], "key": r.get("key", "")} for r in rows])
-    return {"ok": f"submitting {len(rows)} application(s) — watch the Activity pane (this sends them)"}
+    msg = f"submitting {len(rows)} application(s) — watch the Activity pane (this sends them)"
+    if skipped:
+        msg += (f"; skipped {len(skipped)} with no apply URL: "
+                + ", ".join(skipped[:5]) + (" …" if len(skipped) > 5 else ""))
+    if unresolved:
+        msg += f"; {len(unresolved)} selected role(s) could not be resolved and were not submitted"
+    return {"ok": msg, "skipped": skipped}
 
 
 
@@ -5909,6 +5960,15 @@ class H(BaseHTTPRequestHandler):
 
     def do_POST(self):
         p = urlparse(self.path).path
+        # A one-line arrival log: when a button does nothing, the first question
+        # is whether the request reached the server at all.
+        try:
+            with open(os.path.join(LOGS, "requests.log"), "a", encoding="utf-8") as fh:
+                fh.write(f"{time.strftime('%Y-%m-%d %H:%M:%S')} POST {p} "
+                         f"session={'ok' if self._authed() else 'BAD'} "
+                         f"len={self.headers.get('Content-Length') or 0}\n")
+        except OSError:
+            pass
         if p == "/api/agent/decide":
             # The pending id is the one-time secret the approval dialog holds.
             # Do not also require the session token: a tab opened before a

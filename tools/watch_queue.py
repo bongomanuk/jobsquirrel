@@ -259,10 +259,7 @@ def cmdlines():
         yield c
 
 
-RUNNER_SCRIPTS = tuple(
-    s for s in ("run_queue.sh", "run_linkedin.sh", "human_assist.sh")
-    if os.path.exists(os.path.join(ROOT, "tools", s))
-)
+RUNNER_SCRIPTS = ("run_queue.sh", "run_linkedin.sh", "human_assist.sh")
 
 
 def _proc_cwd(pid: int) -> str:
@@ -382,6 +379,21 @@ def live_tasks():
         if age is not None and age > 300:
             continue
         live.add(f"{company}|{role}")
+    # Not every task has an agent process. A review run is mostly deterministic
+    # (prepare_role.py + finalise_docs.py), which leave no Company:/Role: on a
+    # command line, so the grid showed nothing and the Activity pane stayed
+    # blank while those tasks were plainly being written. While a run for this
+    # repo is active, a task whose log is being written is running.
+    if runner_active():
+        qpath, _ = active_paths(None)
+        now = time.time()
+        for t in load_tasks(qpath):
+            try:
+                age = now - os.path.getmtime(log_path(t["company"], t["role"]))
+            except OSError:
+                continue
+            if age <= 120:
+                live.add(f"{t['company']}|{t['role']}")
     return live
 
 
