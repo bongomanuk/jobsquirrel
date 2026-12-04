@@ -93,16 +93,6 @@ def parse_subject(subject, body):
     return {"title": m.group("title").strip(), "company": m.group("company").strip(), "link": link}
 
 
-def slug(s):
-    out = []
-    for ch in s.lower():
-        if ch.isalnum():
-            out.append(ch)
-        elif out and out[-1] != "-":
-            out.append("-")
-    return "".join(out).strip("-")[:40]
-
-
 def queue_keys(path):
     keys, urls = set(), set()
     if not os.path.isfile(path):
@@ -179,8 +169,11 @@ def main():
         new.append(j)
 
     def qkey(j):
+        # The register, the queue and the saved advert share one key function.
+        # A local 40-character slug here is what left a saved advert under a
+        # truncated name while the register row used the full one.
         co = j["company"] or "(LinkedIn)"
-        return co, slug(f"{co} {j['title']}") or slug(j["title"]) or slug(j["link"])
+        return co, R.make_key(co, j["title"])
 
     ready, skipped = [], []
     for j in new:

@@ -52,6 +52,18 @@ QUEUE="${QUEUE:-$ROOT/state/queue.tsv}"
 DONE="${DONE:-$ROOT/state/queue.done}"
 LOGS="$ROOT/state/logs"
 
+# Park rows that are already settled before a worker can claim one. A finished
+# role left in the queue gets picked up again, spends a browser session, and
+# makes the queue claim work that is already done. Recording a status now drops
+# the row too; this catches queues written by older runs and by hand.
+if [ "${SKIP_PRUNE:-0}" != "1" ] && [ "${ALLOW_REPOST:-0}" != "1" ] && [ -f "$QUEUE" ]; then
+  if [ "$QUEUE" = "$ROOT/state/queue.tsv" ]; then
+    python3 "$ROOT/tools/queue_prune.py" --queue "$QUEUE" --apply >/dev/null 2>&1 || true
+  else
+    python3 "$ROOT/tools/queue_prune.py" --queue "$QUEUE" --no-parked --apply >/dev/null 2>&1 || true
+  fi
+fi
+
 # Human progress goes to the shared run log AND to stdout. A dashboard action
 # captures its own stdout, so its Activity pane shows exactly this run, never a
 # time-window guess at run_queue.out that can pick up a concurrent or later run.

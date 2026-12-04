@@ -65,6 +65,8 @@ def main() -> int:
                     help="queue file (repeatable); default state/queue.tsv")
     ap.add_argument("--parked", default=PARKED, help="parked output file")
     ap.add_argument("--apply", action="store_true", help="write the changes")
+    ap.add_argument("--no-parked", action="store_true",
+                    help="just remove them; do not append to the parked log")
     args = ap.parse_args()
 
     queues = args.queue or [os.path.join(ROOT, "state", "queue.tsv")]
@@ -108,7 +110,7 @@ def main() -> int:
                     fh.write("\t".join(f[:6]) + "\n")
             os.replace(tmp, qpath)
 
-    if args.apply and parked_rows:
+    if args.apply and parked_rows and not args.no_parked:
         exists = os.path.exists(args.parked) and os.path.getsize(args.parked) > 0
         with open(args.parked, "a", encoding="utf-8") as fh:
             if not exists:

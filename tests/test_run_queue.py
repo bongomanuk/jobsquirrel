@@ -97,7 +97,7 @@ def test_a_repost_review_tells_finalise_to_record_prepared(tmp_path):
     assert "--record-prepared --repost" in prompt
 
 
-def test_an_applied_role_is_skipped_by_default(tmp_path):
+def test_an_applied_role_is_parked_before_the_run(tmp_path):
     rows = [("CoS", "Engineer", "u", "cv", "ats", "ks")]
     root, env = _sandbox(tmp_path, rows)
     (root / "state" / "applications.csv").write_text(
@@ -106,9 +106,11 @@ def test_an_applied_role_is_skipped_by_default(tmp_path):
     r = subprocess.run(["bash", os.path.join(ROOT, "tools", "run_queue.sh")],
                        env=env, capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stderr
-    out = (root / "state" / "logs" / "run_queue.out").read_text()
-    assert "SKIP-APPLIED" in out
-    assert not (tmp_path / "prompts" / "CoS.txt").exists(), "a skipped role must not reach the agent"
+    assert not (tmp_path / "prompts" / "CoS.txt").exists(), "a parked role must not reach the agent"
+    queue = (root / "state" / "queue.tsv").read_text()
+    assert queue.strip() == "", "the settled row must leave the active queue"
+    parked = (root / "state" / "queue-parked.tsv").read_text()
+    assert "CoS\tEngineer" in parked and "SUBMITTED" in parked
 
 
 def test_blocked_roles_get_one_retry(tmp_path):

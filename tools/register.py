@@ -168,6 +168,56 @@ def profile_role(role):
     return bool(PROFILE_ROLE.search(role or ""))
 
 
+FINISHED_STATUSES = {"SUBMITTED", "INTERVIEW", "OFFER", "REJECTED", "CLOSED", "BLOCKED"}
+
+
+def drop_from_queue(company, role, extra_paths=()):
+    """Remove a settled role from the active queue(s). Returns how many lines went.
+
+    A row used to stay in the queue after its application was recorded, so the
+    next run picked it up again and the queue reported work that was already
+    done. Recording a finished status now removes the line here, which covers
+    every caller: the runner, the dashboard's submit action and reconciliation.
+    The scoped queue of a dashboard submit is dropped too when QUEUE points at it.
+    """
+    want = _key(company, role)
+    paths = []
+    for p in list(extra_paths) + [QUEUE_PATH, os.environ.get("QUEUE", "")]:
+        if not p:
+            continue
+        p = p if os.path.isabs(p) else os.path.join(ROOT, p)
+        if os.path.isfile(p) and p not in paths:
+            paths.append(p)
+    removed = 0
+    for path in paths:
+        try:
+            with open(path, encoding="utf-8", errors="ignore") as fh:
+                lines = fh.readlines()
+        except OSError:
+            continue
+        keep = []
+        for line in lines:
+            if not line.strip() or line.lstrip().startswith("#"):
+                keep.append(line)
+                continue
+            f = (line.rstrip("\n").split("\t") + [""] * 6)[:6]
+            if (f[0].strip().lower(), f[1].strip().lower()) == want:
+                removed += 1
+                continue
+            keep.append(line)
+        if len(keep) != len(lines):
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                fh.writelines(keep)
+            os.replace(tmp, path)
+    return removed
+
+
+def _drop_if_settled(company, role, status):
+    if (status or "").upper() in FINISHED_STATUSES:
+        drop_from_queue(company, role)
+
+
 def jd_path(company, role, key=""):
     """Find the saved job description for a role, tolerating key-style drift.
 
@@ -191,6 +241,28 @@ def jd_path(company, role, key=""):
         found = stateio.resolve(os.path.join(folder, slug + ".md"))
         if found:
             return found
+    # A JD saved under a shorter key still resolves, but only when exactly one
+    # file matches. discover.py used to truncate keys at 40 characters while the
+    # register kept 80, so the advert existed under a prefix of the row key.
+    want = (key or make_key(company, role) or "").strip().replace("_", "-")
+    if len(want) >= 20:
+        try:
+            names = os.listdir(folder)
+        except OSError:
+            names = []
+        hits = []
+        for name in names:
+            stem = name[:-3] if name.endswith(".gz") else name
+            if not stem.endswith(".md"):
+                continue
+            stem = stem[:-3]
+            if len(stem) >= 20 and (want.startswith(stem) or stem.startswith(want)):
+                hits.append(stem)
+        hits = list(dict.fromkeys(hits))
+        if len(hits) == 1:
+            found = stateio.resolve(os.path.join(folder, hits[0] + ".md"))
+            if found:
+                return found
     return ""
 
 
@@ -312,6 +384,7 @@ def upsert(company, role, status, day="", ats="", letter="", notes="", employmen
                     r["apply_url"] = apply_url
                 save(rows)
                 render(silent=True)
+                _drop_if_settled(company, role, status)
                 return r
         r = {"date": day or date.today().isoformat(), "company": company, "role": role,
              "ats": ats, "status": status, "letter": letter, "notes": notes,
@@ -320,6 +393,7 @@ def upsert(company, role, status, day="", ats="", letter="", notes="", employmen
         rows.append(r)
         save(rows)
         render(silent=True)
+        _drop_if_settled(company, role, status)
         return r
 
 
@@ -392,6 +466,7 @@ def set_row(company, role, status="", note="", employment=None, action=None, rep
         if n:
             save(rows)
             render(silent=True)
+            _drop_if_settled(company, role, status)
         return n
 
 
@@ -613,6 +688,19 @@ def audit():
     pending = [x for x in q if x["key"] not in reg_keys
                and make_key(x["company"], x["role"]) not in reg_keys
                and _key(x["company"], x["role"]) not in reg_pairs]
+
+    # A settled role must not sit in the active queue: the next run would pick
+    # it up again, and the queue would claim work that is already done.
+    status_by_key = {r["key"]: (r.get("status") or "").upper() for r in rows if r["key"]}
+    status_by_pair = {_key(r["company"], r["role"]): (r.get("status") or "").upper()
+                      for r in rows}
+    for x in q:
+        status = (status_by_key.get(x["key"])
+                  or status_by_pair.get(_key(x["company"], x["role"])) or "")
+        if status in FINISHED_STATUSES:
+            problems.append(
+                f"queue row already settled ({status}): {x['company']} / {x['role']} "
+                f"(run tools/queue_prune.py --apply)")
 
     try:
         with open(DONE_PATH, encoding="utf-8") as fh:
