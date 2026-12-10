@@ -478,6 +478,7 @@ try: d=json.load(open(sys.argv[1]))
 except Exception: d={}
 sys.exit(0 if isinstance(d,dict) and sys.argv[2] in d else 1)' "${ROOT:-.}/state/shelved.json" "$key"; then
     runlog "SKIP-SHELVED $(date +%H:%M:%S) $company | $role"
+    _release_host "$line"
     return 0
   fi
   # An employer-level application cap (Ashby three per 90 days, and similar) is
@@ -487,6 +488,7 @@ sys.exit(0 if isinstance(d,dict) and sys.argv[2] in d else 1)' "${ROOT:-.}/state
     runlog "SKIP-LIMIT $(date +%H:%M:%S) $company | $role ($limit)"
     emit_run_json "$company" "$role" "SKIP_LIMIT" 0 "$limit"
     echo "${key:-$company|$role}" >> "$DONE"
+    _release_host "$line"
     return 0
   fi
   dup="$(is_duplicate "$company" "$role")"
@@ -499,6 +501,7 @@ sys.exit(0 if isinstance(d,dict) and sys.argv[2] in d else 1)' "${ROOT:-.}/state
       runlog "SKIP-APPLIED $(date +%H:%M:%S) $company | $role (already applied: $dup)"
       emit_run_json "$company" "$role" "SKIP_APPLIED" 0 "already applied: $dup"
       echo "${key:-$company|$role}" >> "$DONE"
+      _release_host "$line"
       return 0
     fi
     runlog "REPOST $(date +%H:%M:%S) $company | $role (earlier application: $dup; ALLOW_REPOST=1)"
@@ -698,10 +701,7 @@ d=json.load(sys.stdin); print((d.get("confirmation") or "")[:500])' 2>/dev/null)
     "${reason:+ ($reason)}" >> "$SUMMARY_FILE"
   runlog "$(tail -1 "$log" 2>/dev/null)"
   runlog "DONE  $(date +%H:%M:%S) $company | $role (rc=$rc)"
-  lock="$(_role_lock "$line")"
-  if [ -n "$lock" ]; then
-    { flock -x 7; grep -vxF "$lock" "$HOSTS" > "$HOSTS.tmp" 2>/dev/null; mv -f "$HOSTS.tmp" "$HOSTS"; } 7>>"$LOCK"
-  fi
+  _release_host "$line"
   # The role is finished: its transcript is history, so pack it.
   python3 "$ROOT/tools/storage.py" --pack-log "$log" --quiet >/dev/null 2>&1 || true
   if [ -n "$reason" ]; then
@@ -754,6 +754,15 @@ _role_lock() {
   case "$ats" in *linkedin*) printf 'linkedin'; return 0 ;; esac
   co="$(printf '%s' "$1" | awk -F'\t' '{print $1}' | tr '[:upper:]' '[:lower:]' | tr -cs 'a-z0-9' '-')"
   printf 'company:%s' "${co:-unknown}"
+}
+# Release the one-task-per-employer lock. Called when a task ends AND on every
+# early skip: a skipped row used to keep its host lock forever, and the pool then
+# spun on a queue it could never claim (the row was skipped, so has_pending
+# stayed true) until it was killed by hand.
+_release_host() {
+  local lock; lock="$(_role_lock "$1")"
+  [ -n "$lock" ] || return 0
+  { flock -x 7; grep -vxF "$lock" "$HOSTS" > "$HOSTS.tmp" 2>/dev/null; mv -f "$HOSTS.tmp" "$HOSTS"; } 7>>"$LOCK"
 }
 _done_has() { grep -qxF "$1" "$2" 2>/dev/null; }
 _line_done() {

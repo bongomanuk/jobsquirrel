@@ -282,3 +282,19 @@ def test_a_prepared_run_builds_a_missing_document_instead_of_failing(tmp_path):
     assert "PREPARE-MISSING" in out, out
     # it still ran the task afterwards; the stub agent was called
     assert (tmp_path / "calls").exists()
+
+
+def test_a_skipped_row_releases_its_host_lock(tmp_path):
+    """A skip must not leave the employer lock held: the pool would spin forever."""
+    rows = [("CoS", "Engineer", "u1", "cv", "ats", "ks1"),
+            ("CoS", "Architect", "u2", "cv", "ats", "ks2")]
+    root, env = _sandbox(tmp_path, rows)
+    (root / "state" / "shelved.json").write_text('{"ks1": {}}')
+    env.update(PARALLEL="1", TASK_TIMEOUT="20")
+
+    r = subprocess.run(["bash", os.path.join(ROOT, "tools", "run_queue.sh")],
+                       env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert calls == ["CoS|Architect"], "the pending row on the same employer must still run"
+    assert (root / "state" / "queue.hosts").read_text().strip() == ""
